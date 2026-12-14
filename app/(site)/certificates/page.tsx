@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 
 type Step = { id: number; title: string; resource: string | null; done: boolean; stepOrder: number }
 type Cert = {
@@ -17,7 +18,10 @@ const STATUS_OPTIONS = [
 
 const EMOJI_SUGGESTIONS = ['🏆', '☁️', '🔐', '📊', '🧠', '💻', '📡', '⚙️', '🌐', '📱', '🎯', '🛡️']
 
+const FOUNDATION_KEYWORDS = ['foundation level', 'ctfl', 'fondamentaux', 'istqb certified tester foundation']
+
 export default function CertificatesPage() {
+  const router = useRouter()
   const [certs, setCerts] = useState<Cert[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<'all' | 'in_progress' | 'done'>('all')
@@ -198,7 +202,11 @@ export default function CertificatesPage() {
             const st = STATUS_OPTIONS.find(s => s.key === cert.status) ?? STATUS_OPTIONS[0]
             return (
               <button key={cert.id}
-                onClick={() => setDetail(cert)}
+                onClick={() => {
+                  const isFoundation = FOUNDATION_KEYWORDS.some(k => cert.name.toLowerCase().includes(k))
+                  if (isFoundation) { router.push('/certificates/foundation'); return }
+                  setDetail(cert)
+                }}
                 className="text-left rounded-2xl p-4 border flex flex-col gap-3 transition-all active:scale-[0.97]"
                 style={{ backgroundColor: 'var(--t-card-bg)', borderColor: 'var(--t-border-soft)' }}>
                 <div className="flex items-start justify-between">
