@@ -30,9 +30,10 @@ function IconMoon() {
 }
 
 const CHIPS = [
-  { label: 'Trading', icon: '📈', href: '/trading' },
-  { label: 'Food',    icon: '🍽️', href: '/food'    },
-  { label: 'Vault',   icon: '🔐', href: '/vault'   },
+  { label: 'Trading',      icon: '📈', href: '/trading'      },
+  { label: 'Food',         icon: '🍽️', href: '/food'         },
+  { label: 'Vault',        icon: '🔐', href: '/vault'        },
+  { label: 'Certificates', icon: '🏆', href: '/certificates' },
 ]
 
 export default function LandingPage() {

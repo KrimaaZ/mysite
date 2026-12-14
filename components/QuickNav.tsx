@@ -5,9 +5,10 @@ import { usePathname } from 'next/navigation'
 import { useTheme } from '@/lib/theme'
 
 const CHIPS = [
-  { label: 'Trading', icon: '📈', href: '/trading' },
-  { label: 'Food',    icon: '🍽️', href: '/food'    },
-  { label: 'Vault',   icon: '🔐', href: '/vault'   },
+  { label: 'Trading',      icon: '📈', href: '/trading'      },
+  { label: 'Food',         icon: '🍽️', href: '/food'         },
+  { label: 'Vault',        icon: '🔐', href: '/vault'        },
+  { label: 'Certificates', icon: '🏆', href: '/certificates' },
 ]
 
 export default function QuickNav() {

@@ -8,17 +8,19 @@ import { useTheme } from '@/lib/theme'
 import VaultLoginPopup from '@/components/VaultLoginPopup'
 
 const NAV_ITEMS = [
-  { href: '/',        emoji: '🏠', label: 'Home'    },
-  { href: '/trading', emoji: '📈', label: 'Trading' },
-  { href: '/food',    emoji: '🍽️', label: 'Food'    },
-  { href: '/vault',   emoji: '🔐', label: 'Vault'   },
+  { href: '/',             emoji: '🏠', label: 'Home'         },
+  { href: '/trading',      emoji: '📈', label: 'Trading'      },
+  { href: '/food',         emoji: '🍽️', label: 'Food'         },
+  { href: '/vault',        emoji: '🔐', label: 'Vault'        },
+  { href: '/certificates', emoji: '🏆', label: 'Certificates' },
 ]
 
 const MENU_LINKS = [
-  { href: '/',        emoji: '🏠', label: 'Home'    },
-  { href: '/trading', emoji: '📈', label: 'Trading' },
-  { href: '/food',    emoji: '🍽️', label: 'Food'    },
-  { href: '/vault',   emoji: '🔐', label: 'Vault'   },
+  { href: '/',             emoji: '🏠', label: 'Home'         },
+  { href: '/trading',      emoji: '📈', label: 'Trading'      },
+  { href: '/food',         emoji: '🍽️', label: 'Food'         },
+  { href: '/vault',        emoji: '🔐', label: 'Vault'        },
+  { href: '/certificates', emoji: '🏆', label: 'Certificates' },
 ]
 
 function IconGrid() {

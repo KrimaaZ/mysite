@@ -190,3 +190,25 @@ model BacktestScreenshot {
   trade     BacktestTrade @relation(fields: [tradeId], references: [id], onDelete: Cascade)
   @@unique([tradeId, timeframe])
 }
+
+model Certificate {
+  id          Int        @id @default(autoincrement())
+  name        String
+  issuer      String     @default("")
+  emoji       String     @default("🏆")
+  description String?
+  targetDate  String?
+  status      String     @default("not_started")
+  createdAt   DateTime   @default(now())
+  steps       CertStep[]
+}
+
+model CertStep {
+  id            Int         @id @default(autoincrement())
+  certificateId Int
+  title         String
+  resource      String?
+  done          Boolean     @default(false)
+  stepOrder     Int         @default(0)
+  certificate   Certificate @relation(fields: [certificateId], references: [id], onDelete: Cascade)
+}
