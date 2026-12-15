@@ -142,6 +142,9 @@ export default function FoundationPage() {
             <button onClick={startExam} style={{ background: "#EF444422", border: "1px solid #EF4444", borderRadius: 12, padding: "18px 24px", cursor: "pointer", color: "var(--fg)", fontWeight: 600, fontSize: 15 }}>
               ⏱ Examen blanc (40q / 75min)
             </button>
+            <button onClick={() => router.push("/certificates/foundation/official-exam")} style={{ gridColumn: "1 / -1", background: "#7C3AED22", border: "1px solid #7C3AED", borderRadius: 12, padding: "18px 24px", cursor: "pointer", color: "var(--fg)", fontWeight: 600, fontSize: 15 }}>
+              🎯 Exam Foundation ISTQB — 40 questions officielles avec explications détaillées
+            </button>
           </div>
         </div>
       </div>
