@@ -34,6 +34,7 @@ const CHIPS = [
   { label: 'Food',         icon: '🍽️', href: '/food'         },
   { label: 'Vault',        icon: '🔐', href: '/vault'        },
   { label: 'Certificates', icon: '🏆', href: '/certificates' },
+  { label: 'Budget',       icon: '💰', href: '/budget', labelFr: 'SDB', labelEn: 'BT' },
 ]
 
 export default function LandingPage() {
@@ -136,7 +137,7 @@ export default function LandingPage() {
                   <Link key={chip.href} href={chip.href} style={{ textDecoration: 'none' }}>
                     <div style={{ ...glass, borderRadius: 18, padding: '14px 18px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 7, minWidth: 78 }}>
                       <span style={{ fontSize: 26 }}>{chip.icon}</span>
-                      <span style={{ fontSize: 12, color: textSub, fontWeight: 500 }}>{chip.label}</span>
+                      <span style={{ fontSize: 12, color: textSub, fontWeight: 500 }}>{'labelFr' in chip ? (lang === 'fr' ? chip.labelFr : chip.labelEn) : chip.label}</span>
                     </div>
                   </Link>
                 ))}
@@ -149,7 +150,7 @@ export default function LandingPage() {
                 <Link key={chip.href} href={chip.href} style={{ textDecoration: 'none' }}>
                   <div style={{ ...glass, borderRadius: 18, padding: '18px 20px', display: 'flex', alignItems: 'center', gap: 14, transition: 'opacity 0.15s' }}>
                     <span style={{ fontSize: 28 }}>{chip.icon}</span>
-                    <span style={{ fontSize: 14, color: textSub, fontWeight: 600 }}>{chip.label}</span>
+                    <span style={{ fontSize: 14, color: textSub, fontWeight: 600 }}>{'labelFr' in chip ? (lang === 'fr' ? chip.labelFr : chip.labelEn) : chip.label}</span>
                   </div>
                 </Link>
               ))}

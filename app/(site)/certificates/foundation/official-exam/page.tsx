@@ -4,17 +4,37 @@ import { useRouter } from "next/navigation";
 import { officialQuestions, OfficialQuestion } from "./questions";
 
 type Phase = "intro" | "question" | "result";
+type Mode = "normal" | "random";
+
+const shuffle = (n: number) => {
+  const a = Array.from({ length: n }, (_, i) => i);
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+};
+const stripLetter = (opt: string) => opt.replace(/^[A-D]\.\s*/, "");
 
 export default function OfficialExamPage() {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("intro");
+  const [mode, setMode] = useState<Mode>("normal");
+  const [orders, setOrders] = useState<number[][]>([]);
   const [index, setIndex] = useState(0);
   const [selected, setSelected] = useState<number[]>([]);
   const [answered, setAnswered] = useState(false);
   const [score, setScore] = useState(0);
   const [wrongs, setWrongs] = useState<{ q: OfficialQuestion; chosen: number[] }[]>([]);
 
+  const startExam = (m: Mode) => {
+    setMode(m);
+    setOrders(m === "random" ? officialQuestions.map(oq => shuffle(oq.options.length)) : []);
+    setPhase("question");
+  };
+
   const q = officialQuestions[index];
+  const order = q ? (mode === "random" && orders[index] ? orders[index] : q.options.map((_, i) => i)) : [];
   const isMulti = Array.isArray(q?.correct);
   const correctArr = q ? (Array.isArray(q.correct) ? q.correct : [q.correct]) : [];
 
@@ -90,12 +110,23 @@ export default function OfficialExamPage() {
               </div>
             ))}
           </div>
-          <button
-            onClick={() => setPhase("question")}
-            style={{ background: "var(--accent, #00D995)", color: "#020A08", border: "none", borderRadius: 12, padding: "16px 48px", fontSize: 16, fontWeight: 700, cursor: "pointer" }}
-          >
-            Commencer l'examen
-          </button>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 12, justifyContent: "center" }}>
+            <button
+              onClick={() => startExam("normal")}
+              style={{ background: "var(--accent, #00D995)", color: "#020A08", border: "none", borderRadius: 12, padding: "16px 32px", fontSize: 16, fontWeight: 700, cursor: "pointer", minHeight: 48 }}
+            >
+              Commencer l'examen
+            </button>
+            <button
+              onClick={() => startExam("random")}
+              style={{ background: "var(--accent, #00D995)22", color: "var(--fg)", border: "1px solid var(--accent, #00D995)", borderRadius: 12, padding: "16px 32px", fontSize: 16, fontWeight: 700, cursor: "pointer", minHeight: 48 }}
+            >
+              🔀 Commencer l'examen aléatoire
+            </button>
+          </div>
+          <p style={{ color: "var(--fg-muted, #888)", fontSize: 12, marginTop: 14 }}>
+            Mode aléatoire : l'ordre des réponses change à chaque fois, et seule la bonne réponse est indiquée (sans explication).
+          </p>
         </div>
       </div>
     );
@@ -125,12 +156,14 @@ export default function OfficialExamPage() {
                     <div style={{ fontSize: 12, color: "#F59E0B", marginBottom: 6 }}>{wq.part}</div>
                     <div style={{ fontWeight: 600, marginBottom: 10, fontSize: 14 }}>{wq.title}</div>
                     <div style={{ fontSize: 13, padding: "6px 10px", borderRadius: 6, background: "#EF444420", color: "#EF4444", marginBottom: 6 }}>
-                      ✗ Votre réponse : {ch.map(c => wq.options[c]).join(", ")}
+                      ✗ Votre réponse : {ch.map(c => (mode === "random" ? stripLetter(wq.options[c]) : wq.options[c])).join(", ")}
                     </div>
                     <div style={{ fontSize: 13, padding: "6px 10px", borderRadius: 6, background: "#00D99520", color: "#00D995", marginBottom: 10 }}>
-                      ✓ Bonne réponse : {corrArr.map(c => wq.options[c]).join(", ")}
+                      ✓ Bonne réponse : {corrArr.map(c => (mode === "random" ? stripLetter(wq.options[c]) : wq.options[c])).join(", ")}
                     </div>
-                    <div style={{ fontSize: 12, color: "var(--fg-muted, #888)", fontStyle: "italic" }}>{wq.keyTakeaway}</div>
+                    {mode === "normal" && (
+                      <div style={{ fontSize: 12, color: "var(--fg-muted, #888)", fontStyle: "italic" }}>{wq.keyTakeaway}</div>
+                    )}
                   </div>
                 );
               })}
@@ -189,7 +222,8 @@ export default function OfficialExamPage() {
 
         {/* Options */}
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 20 }}>
-          {q.options.map((opt, i) => {
+          {order.map((i, pos) => {
+            const opt = mode === "random" ? `${String.fromCharCode(65 + pos)}. ${stripLetter(q.options[i])}` : q.options[i];
             const isSelected = selected.includes(i);
             const isCorrect = correctArr.includes(i);
             let bg = "var(--card-bg, rgba(255,255,255,0.05))";
@@ -245,7 +279,7 @@ export default function OfficialExamPage() {
         )}
 
         {/* Explanations */}
-        {answered && (
+        {answered && mode === "normal" && (
           <div style={{ background: "var(--card-bg, rgba(255,255,255,0.05))", border: "1px solid #ffffff15", borderRadius: 12, padding: "16px 20px", marginBottom: 20 }}>
             <div style={{ fontSize: 13, fontWeight: 700, color: "var(--accent, #00D995)", marginBottom: 12 }}>📖 Explications</div>
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>

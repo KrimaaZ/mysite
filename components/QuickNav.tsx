@@ -3,17 +3,20 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useTheme } from '@/lib/theme'
+import { useLang } from '@/lib/lang'
 
 const CHIPS = [
   { label: 'Trading',      icon: '📈', href: '/trading'      },
   { label: 'Food',         icon: '🍽️', href: '/food'         },
   { label: 'Vault',        icon: '🔐', href: '/vault'        },
   { label: 'Certificates', icon: '🏆', href: '/certificates' },
+  { label: 'Budget',       icon: '💰', href: '/budget', labelFr: 'SDB', labelEn: 'BT' },
 ]
 
 export default function QuickNav() {
   const pathname = usePathname()
   const { dark } = useTheme()
+  const { lang } = useLang()
 
   return (
     <div
@@ -50,7 +53,7 @@ export default function QuickNav() {
                   color: active ? '#fff' : 'var(--t-text-muted)',
                   whiteSpace: 'nowrap',
                 }}>
-                  {chip.label}
+                  {'labelFr' in chip ? (lang === 'fr' ? chip.labelFr : chip.labelEn) : chip.label}
                 </span>
               </div>
             </Link>

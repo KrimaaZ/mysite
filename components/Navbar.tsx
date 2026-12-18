@@ -13,6 +13,7 @@ const NAV_ITEMS = [
   { href: '/food',         emoji: '🍽️', label: 'Food'         },
   { href: '/vault',        emoji: '🔐', label: 'Vault'        },
   { href: '/certificates', emoji: '🏆', label: 'Certificates' },
+  { href: '/budget',       emoji: '💰', label: 'Budget', labelFr: 'SDB', labelEn: 'BT' },
 ]
 
 const MENU_LINKS = [
@@ -21,6 +22,7 @@ const MENU_LINKS = [
   { href: '/food',         emoji: '🍽️', label: 'Food'         },
   { href: '/vault',        emoji: '🔐', label: 'Vault'        },
   { href: '/certificates', emoji: '🏆', label: 'Certificates' },
+  { href: '/budget',       emoji: '💰', label: 'Budget', labelFr: 'SDB', labelEn: 'BT' },
 ]
 
 function IconGrid() {
@@ -143,7 +145,7 @@ export default function Navbar() {
                   }}
                 >
                   <span className="text-lg">{link.emoji}</span>
-                  <span>{link.label}</span>
+                  <span>{'labelFr' in link ? (lang === 'fr' ? link.labelFr : link.labelEn) : link.label}</span>
                 </Link>
               ))}
             </div>
