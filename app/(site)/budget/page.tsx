@@ -123,7 +123,8 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
   const setCap = (cat: string, v: string) =>
     setData(d => {
       const caps = { ...(d.caps ?? {}) }
-      if (v.trim() === '') delete caps[cat]; else caps[cat] = v
+      // A fixed charge's cap follows its fixed amount unless set by hand; '' = deliberately no cap.
+      if (v.trim() === '' && !(cat in d.fixed)) delete caps[cat]; else caps[cat] = v
       return { ...d, caps }
     })
 
@@ -307,7 +308,8 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
             const total = num(amounts[c.key])
             const pct = income > 0 ? (total / income) * 100 : 0
             const pinned = c.key in data.fixed
-            const cap = num(data.caps?.[c.key])
+            const capStr = data.caps?.[c.key] ?? (pinned ? data.fixed[c.key] : undefined)
+            const cap = num(capStr)
             const capPct = cap > 0 ? (total / cap) * 100 : 0
             const capColor = capPct > 100 ? '#ef4444' : capPct >= 80 ? '#f59e0b' : '#22c55e'
             return (
@@ -331,7 +333,7 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
                 </div>
                 <div className="flex items-center gap-2 mt-2">
                   <span className="text-xs" style={{ color: 'var(--t-text-soft)' }}>🎯 {fr ? 'Plafond' : 'Cap'}</span>
-                  <input inputMode="decimal" value={data.caps?.[c.key] ?? ''} placeholder={fr ? 'aucun' : 'none'} onChange={e => setCap(c.key, e.target.value)}
+                  <input inputMode="decimal" value={capStr ?? ''} placeholder={fr ? 'aucun' : 'none'} onChange={e => setCap(c.key, e.target.value)}
                     style={{ ...input, flex: 1, minWidth: 0, textAlign: 'right' }} />
                 </div>
                 <div className="flex items-center gap-2 mt-2">
