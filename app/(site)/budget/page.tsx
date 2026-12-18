@@ -21,6 +21,7 @@ const CATS = [
   { key: 'water',       emoji: '💧', fr: 'Eau',                 en: 'Water' },
   { key: 'wifi',        emoji: '📶', fr: 'Wifi',                en: 'Internet' },
   { key: 'fuel',        emoji: '⛽', fr: 'Carburant',           en: 'Fuel' },
+  { key: 'recharge',    emoji: '📱', fr: 'Recharge IAM',        en: 'Phone top-up (IAM)' },
   { key: 'groceries',   emoji: '🛒', fr: 'Courses',             en: 'Groceries' },
   { key: 'eatout',      emoji: '🍔', fr: 'Manger dehors',       en: 'Eating out' },
   { key: 'netflix',     emoji: '🎬', fr: 'Netflix',             en: 'Netflix' },
