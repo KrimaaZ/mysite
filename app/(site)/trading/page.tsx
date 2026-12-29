@@ -125,7 +125,25 @@ function TradingPageInner() {
     setViewer(v => v && { ...v, src: data?.imageData || '' })
   }
 
-  const closedTrades = trades.filter(tr => tr.resultPct != null || tr.status === 'CLOSED')
+  // Journal filters: date range, direction, outcome (TP = result > 0, SL = result < 0, Open = no result yet)
+  const [fFrom,    setFFrom]    = useState('')
+  const [fTo,      setFTo]      = useState('')
+  const [fDir,     setFDir]     = useState<'all' | 'LONG' | 'SHORT'>('all')
+  const [fOutcome, setFOutcome] = useState<'all' | 'tp' | 'sl' | 'open'>('all')
+  const filtersOn = !!(fFrom || fTo || fDir !== 'all' || fOutcome !== 'all')
+  const outcomeOf = (tr: Trade) => {
+    const r = tr.resultPct ?? tr.pnl
+    if (r == null) return tr.status === 'CLOSED' ? 'be' : 'open'
+    return r > 0 ? 'tp' : r < 0 ? 'sl' : 'be'
+  }
+  const filteredTrades = trades.filter(tr =>
+    (!fFrom || tr.date >= fFrom) &&
+    (!fTo   || tr.date <= fTo) &&
+    (fDir === 'all' || tr.type === fDir) &&
+    (fOutcome === 'all' || outcomeOf(tr) === fOutcome))
+  const resetFilters = () => { setFFrom(''); setFTo(''); setFDir('all'); setFOutcome('all') }
+
+  const closedTrades = filteredTrades.filter(tr => tr.resultPct != null || tr.status === 'CLOSED')
   const totalPnl     = closedTrades.reduce((s, tr) => s + (tr.resultPct ?? tr.pnl ?? 0), 0)
   const winRate      = closedTrades.length > 0 ? Math.round((closedTrades.filter(tr => (tr.resultPct ?? tr.pnl ?? 0) > 0).length / closedTrades.length) * 100) : 0
 
@@ -231,7 +249,7 @@ function TradingPageInner() {
       {!showCourse && tab === 'log' && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 mb-5">
           {[
-            { label: t.total,   value: trades.length,       unit: '' },
+            { label: t.total,   value: filteredTrades.length, unit: '' },
             { label: t.closed,  value: closedTrades.length, unit: '' },
             { label: t.winRate, value: winRate,              unit: '%' },
             { label: 'P&L %',   value: (totalPnl >= 0 ? '+' : '') + totalPnl.toFixed(1), unit: '%', color: totalPnl >= 0 ? '#2d6a4f' : '#c0303e' },
@@ -271,9 +289,43 @@ function TradingPageInner() {
           </div>
         ) : (
           <>
+            {/* Filters */}
+            <div className="rounded-2xl border p-3 mb-3 space-y-2" style={{ backgroundColor: 'var(--t-card-bg)', borderColor: 'var(--t-border-soft)' }}>
+              <div className="grid grid-cols-2 gap-2">
+                {[{ label: 'From', value: fFrom, set: setFFrom }, { label: 'To', value: fTo, set: setFTo }].map(d => (
+                  <label key={d.label} className="block">
+                    <span className="block text-xs font-medium mb-1" style={{ color: 'var(--t-text-soft)' }}>📅 {d.label}</span>
+                    <input type="date" value={d.value} onChange={e => d.set(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border text-sm outline-none" style={{ borderColor: 'var(--t-border-soft)' }} />
+                  </label>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {([['all', 'All'], ['LONG', '📈 Long'], ['SHORT', '📉 Short']] as const).map(([k, l]) => (
+                  <button key={k} onClick={() => setFDir(k)} className="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all"
+                    style={{ backgroundColor: fDir === k ? 'var(--t-primary)' : 'var(--t-item-bg)', color: fDir === k ? '#fff' : 'var(--t-text-muted)' }}>{l}</button>
+                ))}
+                <span className="w-px h-5 mx-1" style={{ backgroundColor: 'var(--t-border-soft)' }} />
+                {([['all', 'All'], ['tp', '🎯 TP'], ['sl', '🛑 SL'], ['open', '⏳ Open']] as const).map(([k, l]) => (
+                  <button key={k} onClick={() => setFOutcome(k)} className="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all"
+                    style={{ backgroundColor: fOutcome === k ? 'var(--t-primary)' : 'var(--t-item-bg)', color: fOutcome === k ? '#fff' : 'var(--t-text-muted)' }}>{l}</button>
+                ))}
+              </div>
+              {filtersOn && (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs" style={{ color: 'var(--t-text-soft)' }}>{filteredTrades.length} / {trades.length} trades · stats above follow the filters</span>
+                  <button onClick={resetFilters} className="text-xs font-semibold px-2.5 py-1 rounded-lg" style={{ backgroundColor: 'var(--t-item-bg)', color: 'var(--t-text-muted)' }}>✕ Reset</button>
+                </div>
+              )}
+            </div>
+            {filteredTrades.length === 0 && (
+              <div className="text-center py-10 rounded-2xl mb-3" style={{ backgroundColor: 'var(--t-item-bg)', color: 'var(--t-text-soft)' }}>
+                <p className="text-sm font-medium">No trades match these filters.</p>
+              </div>
+            )}
             <div className="space-y-3">
-              {trades.map((tr, idx) => {
-                const tradeNum = trades.length - idx
+              {filteredTrades.map(tr => {
+                const tradeNum = trades.length - trades.indexOf(tr)
                 const tvParsed = parseTvLinks(tr.tvLinks)
                 const tfShots  = shotIndex[tr.id] || []
                 const hasTv    = Object.values(tvParsed).some((v: unknown) => (v as string).trim()) || tfShots.length > 0
