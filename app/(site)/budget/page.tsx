@@ -13,7 +13,6 @@ type Data = {
   balanceDates: Record<string, string>
   caps: Record<string, string>
   overdraft?: string // how far below 0 the account may go (authorised overdraft)
-  paid?: Record<string, string[]> // per month: fixed charges already taken from the saved balance
 }
 
 const CATS = [
@@ -49,7 +48,6 @@ const DEFAULT: Data = {
 
 const STORAGE_KEY = 'budget_v2'
 const START_MONTH = '2027-01' // the tracker starts in January 2027; earlier months are dropped
-const AUTO_DEBITED = ['mortgage', 'loan'] // taken by the bank straight away, so already in the balance you type
 const num = (s?: string) => { const n = parseFloat((s ?? '').replace(',', '.')); return isNaN(n) ? 0 : n }
 const money = (n: number) => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 })
 const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
@@ -91,7 +89,7 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
         if (r[STORAGE_KEY]) {
           const d: Data = { ...DEFAULT, ...JSON.parse(r[STORAGE_KEY]) }
           const keep = <T,>(o: Record<string, T> = {}) => Object.fromEntries(Object.entries(o).filter(([k]) => k >= START_MONTH))
-          setData({ ...d, months: keep(d.months), balances: keep(d.balances), balanceDates: keep(d.balanceDates), paid: keep(d.paid) })
+          setData({ ...d, months: keep(d.months), balances: keep(d.balances), balanceDates: keep(d.balanceDates) })
         }
         setLoadError(false)
         setLoaded(true)
@@ -214,40 +212,31 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
   const dateLabel = (iso?: string) =>
     iso ? new Date(iso).toLocaleString(fr ? 'fr-FR' : 'en-US', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null
 
-  // Fixed charges (📌) of a month that are not yet in the saved balance: they still have to be taken.
-  const paidOf = (k: string) => data.paid?.[k] ?? AUTO_DEBITED
-  const pendingOf = (k: string) => {
+  // The balance you save already has the month's fixed charges (📌) taken off.
+  // Non-fixed expenses typed in below come on top of it.
+  const variableOf = (k: string) => {
     const a = data.months[k]?.amounts ?? {}
-    return CATS.filter(c => c.key in data.fixed && num(a[c.key]) > 0 && !paidOf(k).includes(c.key))
-      .map(c => ({ ...c, amount: num(a[c.key]) }))
+    return CATS.filter(c => !(c.key in data.fixed)).reduce((s, c) => s + num(a[c.key]), 0)
   }
-  const togglePaid = (cat: string) =>
-    setData(d => {
-      const cur = d.paid?.[month] ?? AUTO_DEBITED
-      const next = cur.includes(cat) ? cur.filter(x => x !== cat) : [...cur, cat]
-      return { ...d, paid: { ...(d.paid ?? {}), [month]: next } }
-    })
+  const fixedOf = (k: string) => {
+    const a = data.months[k]?.amounts ?? {}
+    return CATS.filter(c => c.key in data.fixed).reduce((s, c) => s + num(a[c.key]), 0)
+  }
 
   const prevKey = shiftKey(month, -1)
   const balNow = data.balances[month]
   const balPrev = data.balances[prevKey]
-  const pendingPrev = pendingOf(prevKey).reduce((s, c) => s + c.amount, 0)
-  // Month not saved yet: balance = last month's saved balance, minus its fixed charges not yet taken,
-  // + salary - all expenses (fixed + variable).
+  // Month not saved yet: last month's balance − its non-fixed expenses + salary − this month's fixed charges.
   const balAuto = balNow === undefined && balPrev !== undefined && mdata
-    ? String(Math.round((num(balPrev) - pendingPrev + income - spent) * 100) / 100) : undefined
+    ? String(Math.round((num(balPrev) - variableOf(prevKey) + income - fixedOf(month)) * 100) / 100) : undefined
   const balEff = balNow ?? balAuto
   const balDirty = balDraft !== null && balDraft !== (balEff ?? '')
   const diff = balEff !== undefined && balPrev !== undefined ? num(balEff) - num(balPrev) : null
   const diffPct = diff !== null && num(balPrev) ? (diff / Math.abs(num(balPrev))) * 100 : null
-  const pending = balNow !== undefined ? pendingOf(month) : []
-  const pendingTotal = pending.reduce((s, c) => s + c.amount, 0)
-  const paidHere = balNow !== undefined ? CATS.filter(c => c.key in data.fixed && num(amounts[c.key]) > 0 && paidOf(month).includes(c.key)) : []
-  const balAfter = balNow !== undefined ? num(balNow) - pendingTotal : null
   const overdraft = num(data.overdraft)
-  // What can still be spent until next month: down to -overdraft.
-  const available = balEff !== undefined ? num(balEff) + overdraft : null
-  const availableAfter = available !== null ? available - pendingTotal : null
+  // What can still be spent until next month: balance + overdraft − this month's non-fixed expenses.
+  const variable = variableOf(month)
+  const available = balEff !== undefined ? num(balEff) + overdraft - variable : null
   const history = Array.from({ length: 6 }, (_, i) => shiftKey(month, i - 5)).filter(k => k >= START_MONTH).map(k => ({ k, v: k === month ? balEff : data.balances[k] }))
   const histMax = Math.max(1, ...history.map(h => Math.abs(num(h.v))))
   const monthName = (k: string, opt: Intl.DateTimeFormatOptions) => new Date(k + '-01T12:00:00').toLocaleDateString(fr ? 'fr-FR' : 'en-US', opt)
@@ -293,7 +282,7 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
             <div className="text-[11px] mt-1" style={{ color: balDirty ? '#f59e0b' : 'var(--t-text-soft)', minHeight: 16 }}>
               {balDirty
                 ? (fr ? '⚠️ Non sauvegardé' : '⚠️ Not saved')
-                : balAuto !== undefined ? (fr ? '🧮 Calculé : fin du mois dernier + salaire − dépenses' : '🧮 Calculated: last month + salary − expenses')
+                : balAuto !== undefined ? (fr ? '🧮 Calculé : mois dernier − dépenses non fixes + salaire − charges fixes' : '🧮 Calculated: last month − non-fixed expenses + salary − fixed charges')
                 : data.balanceDates[month] ? `✓ ${fr ? 'Sauvegardé le' : 'Saved on'} ${dateLabel(data.balanceDates[month])}` : ''}
             </div>
           </div>
@@ -312,9 +301,9 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
             <div className="text-xl font-bold" style={{ color: available === null ? 'var(--t-text-soft)' : available >= 0 ? 'var(--t-text-accent)' : '#ef4444', minHeight: 44, display: 'flex', alignItems: 'center' }}>
               {available === null ? '—' : money(available)}
             </div>
-            {availableAfter !== null && pendingTotal > 0 && (
+            {available !== null && (
               <div className="text-[11px]" style={{ color: 'var(--t-text-soft)' }}>
-                {fr ? 'après charges fixes restantes' : 'after remaining fixed charges'} : <b style={{ color: availableAfter >= 0 ? 'var(--t-text-accent)' : '#ef4444' }}>{money(availableAfter)}</b>
+                {money(num(balEff))} + {money(overdraft)}{variable > 0 ? ` − ${money(variable)} ${fr ? 'dépenses non fixes' : 'non-fixed expenses'}` : ''}
               </div>
             )}
             <div className="flex items-center gap-2 mt-1">
@@ -325,30 +314,6 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
             </div>
           </div>
         </div>
-        {balAfter !== null && (pending.length > 0 || paidHere.length > 0) && (
-          <div className="mt-3 rounded-xl p-3" style={{ background: 'var(--t-item-bg)' }}>
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-sm" style={{ color: 'var(--t-text-soft)' }}>
-                {fr ? 'Après les charges fixes restantes' : 'After the remaining fixed charges'}
-              </span>
-              <span className="text-xl font-bold" style={{ color: balAfter >= 0 ? 'var(--t-text-accent)' : '#ef4444' }}>
-                {money(balAfter)}
-                {pendingTotal > 0 && <span className="text-xs font-normal ml-2" style={{ color: 'var(--t-text-soft)' }}>({money(num(balNow))} − {money(pendingTotal)})</span>}
-              </span>
-            </div>
-            <div className="text-[11px] mt-2 mb-1" style={{ color: 'var(--t-text-soft)' }}>
-              {fr ? 'Touche une charge quand elle est prélevée de ton compte (✓ = déjà dans le compte actuel).' : 'Tap a charge once it has left your account (✓ = already in the current balance).'}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {[...paidHere.map(c => ({ ...c, done: true, amount: num(amounts[c.key]) })), ...pending.map(c => ({ ...c, done: false }))].map(c => (
-                <button key={c.key} onClick={() => togglePaid(c.key)} className="rounded-lg px-2 text-xs font-semibold"
-                  style={{ minHeight: 36, background: c.done ? 'var(--t-card-bg)' : 'rgba(239,68,68,0.12)', color: c.done ? 'var(--t-text-soft)' : '#ef4444', border: '1px solid var(--t-border)', textDecoration: c.done ? 'line-through' : 'none' }}>
-                  {c.done ? '✓' : '−'} {c.emoji} {fr ? c.fr : c.en} {money(c.amount)}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
         <div className="mt-4 flex items-end gap-2" style={{ height: 88 }}>
           {history.map(h => {
             const v = h.v !== undefined ? num(h.v) : undefined
