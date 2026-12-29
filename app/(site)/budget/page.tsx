@@ -12,6 +12,8 @@ type Data = {
   balances: Record<string, string>
   balanceDates: Record<string, string>
   caps: Record<string, string>
+  overdraft?: string // how far below 0 the account may go (authorised overdraft)
+  paid?: Record<string, string[]> // per month: fixed charges already taken from the saved balance
 }
 
 const CATS = [
@@ -42,9 +44,12 @@ const DEFAULT: Data = {
   balances: {},
   balanceDates: {},
   caps: {},
+  overdraft: '14801',
 }
 
 const STORAGE_KEY = 'budget_v2'
+const START_MONTH = '2027-01' // the tracker starts in January 2027; earlier months are dropped
+const AUTO_DEBITED = ['mortgage', 'loan'] // taken by the bank straight away, so already in the balance you type
 const num = (s?: string) => { const n = parseFloat((s ?? '').replace(',', '.')); return isNaN(n) ? 0 : n }
 const money = (n: number) => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 })
 const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
@@ -62,7 +67,8 @@ export default function BudgetPage() {
 function BudgetContent({ onLock }: { onLock: () => void }) {
   const { lang } = useLang()
   const fr = lang === 'fr'
-  const currentMonth = monthKey(new Date())
+  const today = monthKey(new Date())
+  const currentMonth = today < START_MONTH ? START_MONTH : today
   const [data, setData] = useState<Data>(DEFAULT)
   const [loaded, setLoaded] = useState(false)
   const [month, setMonth] = useState(currentMonth)
@@ -70,12 +76,33 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
   const [balDraft, setBalDraft] = useState<string | null>(null)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  const [loadError, setLoadError] = useState(false)
+
+  // Saving starts only once the saved budget has really been read: if the database can't be reached
+  // (it may be waking up), we retry and never overwrite the saved budget with the defaults.
   useEffect(() => {
-    fetch(`/api/preferences?keys=${STORAGE_KEY}`)
-      .then(r => r.json())
-      .then(r => { if (r[STORAGE_KEY]) setData({ ...DEFAULT, ...JSON.parse(r[STORAGE_KEY]) }) })
-      .catch(() => {})
-      .finally(() => setLoaded(true))
+    let cancelled = false
+    const load = async (attempt: number): Promise<void> => {
+      try {
+        const res = await fetch(`/api/preferences?keys=${STORAGE_KEY}`)
+        if (!res.ok) throw new Error(String(res.status))
+        const r = await res.json()
+        if (cancelled) return
+        if (r[STORAGE_KEY]) {
+          const d: Data = { ...DEFAULT, ...JSON.parse(r[STORAGE_KEY]) }
+          const keep = <T,>(o: Record<string, T> = {}) => Object.fromEntries(Object.entries(o).filter(([k]) => k >= START_MONTH))
+          setData({ ...d, months: keep(d.months), balances: keep(d.balances), balanceDates: keep(d.balanceDates), paid: keep(d.paid) })
+        }
+        setLoadError(false)
+        setLoaded(true)
+      } catch {
+        if (cancelled) return
+        if (attempt < 4) { await new Promise(r => setTimeout(r, 1500 * (attempt + 1))); return load(attempt + 1) }
+        setLoadError(true)
+      }
+    }
+    load(0)
+    return () => { cancelled = true }
   }, [])
 
   useEffect(() => { setBalDraft(null) }, [month])
@@ -187,17 +214,41 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
   const dateLabel = (iso?: string) =>
     iso ? new Date(iso).toLocaleString(fr ? 'fr-FR' : 'en-US', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null
 
+  // Fixed charges (📌) of a month that are not yet in the saved balance: they still have to be taken.
+  const paidOf = (k: string) => data.paid?.[k] ?? AUTO_DEBITED
+  const pendingOf = (k: string) => {
+    const a = data.months[k]?.amounts ?? {}
+    return CATS.filter(c => c.key in data.fixed && num(a[c.key]) > 0 && !paidOf(k).includes(c.key))
+      .map(c => ({ ...c, amount: num(a[c.key]) }))
+  }
+  const togglePaid = (cat: string) =>
+    setData(d => {
+      const cur = d.paid?.[month] ?? AUTO_DEBITED
+      const next = cur.includes(cat) ? cur.filter(x => x !== cat) : [...cur, cat]
+      return { ...d, paid: { ...(d.paid ?? {}), [month]: next } }
+    })
+
   const prevKey = shiftKey(month, -1)
   const balNow = data.balances[month]
   const balPrev = data.balances[prevKey]
-  // Month not saved yet: balance = last month's saved balance + salary - all expenses (fixed + variable).
+  const pendingPrev = pendingOf(prevKey).reduce((s, c) => s + c.amount, 0)
+  // Month not saved yet: balance = last month's saved balance, minus its fixed charges not yet taken,
+  // + salary - all expenses (fixed + variable).
   const balAuto = balNow === undefined && balPrev !== undefined && mdata
-    ? String(Math.round((num(balPrev) + income - spent) * 100) / 100) : undefined
+    ? String(Math.round((num(balPrev) - pendingPrev + income - spent) * 100) / 100) : undefined
   const balEff = balNow ?? balAuto
   const balDirty = balDraft !== null && balDraft !== (balEff ?? '')
   const diff = balEff !== undefined && balPrev !== undefined ? num(balEff) - num(balPrev) : null
   const diffPct = diff !== null && num(balPrev) ? (diff / Math.abs(num(balPrev))) * 100 : null
-  const history = Array.from({ length: 6 }, (_, i) => shiftKey(month, i - 5)).map(k => ({ k, v: k === month ? balEff : data.balances[k] }))
+  const pending = balNow !== undefined ? pendingOf(month) : []
+  const pendingTotal = pending.reduce((s, c) => s + c.amount, 0)
+  const paidHere = balNow !== undefined ? CATS.filter(c => c.key in data.fixed && num(amounts[c.key]) > 0 && paidOf(month).includes(c.key)) : []
+  const balAfter = balNow !== undefined ? num(balNow) - pendingTotal : null
+  const overdraft = num(data.overdraft)
+  // What can still be spent until next month: down to -overdraft.
+  const available = balEff !== undefined ? num(balEff) + overdraft : null
+  const availableAfter = available !== null ? available - pendingTotal : null
+  const history = Array.from({ length: 6 }, (_, i) => shiftKey(month, i - 5)).filter(k => k >= START_MONTH).map(k => ({ k, v: k === month ? balEff : data.balances[k] }))
   const histMax = Math.max(1, ...history.map(h => Math.abs(num(h.v))))
   const monthName = (k: string, opt: Intl.DateTimeFormatOptions) => new Date(k + '-01T12:00:00').toLocaleDateString(fr ? 'fr-FR' : 'en-US', opt)
   const monthLabel = monthName(month, { month: 'long', year: 'numeric' })
@@ -211,17 +262,26 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-xl font-bold" style={{ color: 'var(--t-text-main)' }}>💰 {fr ? 'Suivi du budget' : 'Budget Tracker'}</h1>
         <div className="flex items-center gap-1">
-          <button onClick={() => setMonth(shiftKey(month, -1))} className="w-11 h-11 rounded-xl" style={{ background: 'var(--t-item-bg)', color: 'var(--t-text-main)' }} aria-label="prev">‹</button>
+          <button onClick={() => setMonth(shiftKey(month, -1))} disabled={month <= START_MONTH} className="w-11 h-11 rounded-xl"
+            style={{ background: 'var(--t-item-bg)', color: 'var(--t-text-main)', opacity: month <= START_MONTH ? 0.3 : 1 }} aria-label="prev">‹</button>
           <span className="text-sm font-semibold capitalize text-center" style={{ color: 'var(--t-text-main)', minWidth: 110 }}>{monthLabel}</span>
           <button onClick={() => setMonth(shiftKey(month, 1))} className="w-11 h-11 rounded-xl" style={{ background: 'var(--t-item-bg)', color: 'var(--t-text-main)' }} aria-label="next">›</button>
           <button onClick={onLock} className="w-11 h-11 rounded-xl ml-1" style={{ background: 'var(--t-item-bg)', color: 'var(--t-text-main)' }} aria-label="lock" title={fr ? 'Verrouiller' : 'Lock'}>🔒</button>
         </div>
       </div>
 
+      {!loaded && (
+        <div className="rounded-xl p-3 text-sm" style={{ background: loadError ? 'rgba(239,68,68,0.12)' : 'var(--t-item-bg)', color: loadError ? '#ef4444' : 'var(--t-text-soft)' }}>
+          {loadError
+            ? (fr ? '⚠️ Impossible de charger ton budget. Rien ne sera sauvegardé : recharge la page.' : '⚠️ Could not load your budget. Nothing will be saved: reload the page.')
+            : (fr ? '⏳ Chargement de ton budget…' : '⏳ Loading your budget…')}
+        </div>
+      )}
+
       {/* Account */}
       <div style={card}>
         <div className="font-semibold mb-3" style={{ color: 'var(--t-text-main)' }}>🏦 {fr ? 'Mon compte' : 'My account'}</div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
           <div>
             <span style={label}>{fr ? `Compte actuel (${monthLabel})` : `Current balance (${monthLabel})`}</span>
             <input inputMode="decimal" value={balDraft ?? balEff ?? ''} placeholder="0" onChange={e => setBalDraft(e.target.value)}
@@ -247,7 +307,48 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
               {diff === null ? '—' : `${diff >= 0 ? '▲ +' : '▼ '}${money(diff)}${diffPct !== null ? ` (${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(1)}%)` : ''}`}
             </div>
           </div>
+          <div>
+            <span style={label}>{fr ? 'Disponible jusqu’au mois prochain' : 'Available until next month'}</span>
+            <div className="text-xl font-bold" style={{ color: available === null ? 'var(--t-text-soft)' : available >= 0 ? 'var(--t-text-accent)' : '#ef4444', minHeight: 44, display: 'flex', alignItems: 'center' }}>
+              {available === null ? '—' : money(available)}
+            </div>
+            {availableAfter !== null && pendingTotal > 0 && (
+              <div className="text-[11px]" style={{ color: 'var(--t-text-soft)' }}>
+                {fr ? 'après charges fixes restantes' : 'after remaining fixed charges'} : <b style={{ color: availableAfter >= 0 ? 'var(--t-text-accent)' : '#ef4444' }}>{money(availableAfter)}</b>
+              </div>
+            )}
+            <div className="flex items-center gap-2 mt-1">
+              <span className="text-[11px] whitespace-nowrap" style={{ color: 'var(--t-text-soft)' }}>{fr ? 'Découvert autorisé' : 'Overdraft limit'} −</span>
+              <input inputMode="decimal" value={data.overdraft ?? ''} placeholder="0"
+                onChange={e => { const v = e.target.value; setData(d => ({ ...d, overdraft: v })) }}
+                style={{ ...input, minHeight: 36, padding: '6px 8px', fontSize: 14, textAlign: 'right' }} />
+            </div>
+          </div>
         </div>
+        {balAfter !== null && (pending.length > 0 || paidHere.length > 0) && (
+          <div className="mt-3 rounded-xl p-3" style={{ background: 'var(--t-item-bg)' }}>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-sm" style={{ color: 'var(--t-text-soft)' }}>
+                {fr ? 'Après les charges fixes restantes' : 'After the remaining fixed charges'}
+              </span>
+              <span className="text-xl font-bold" style={{ color: balAfter >= 0 ? 'var(--t-text-accent)' : '#ef4444' }}>
+                {money(balAfter)}
+                {pendingTotal > 0 && <span className="text-xs font-normal ml-2" style={{ color: 'var(--t-text-soft)' }}>({money(num(balNow))} − {money(pendingTotal)})</span>}
+              </span>
+            </div>
+            <div className="text-[11px] mt-2 mb-1" style={{ color: 'var(--t-text-soft)' }}>
+              {fr ? 'Touche une charge quand elle est prélevée de ton compte (✓ = déjà dans le compte actuel).' : 'Tap a charge once it has left your account (✓ = already in the current balance).'}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {[...paidHere.map(c => ({ ...c, done: true, amount: num(amounts[c.key]) })), ...pending.map(c => ({ ...c, done: false }))].map(c => (
+                <button key={c.key} onClick={() => togglePaid(c.key)} className="rounded-lg px-2 text-xs font-semibold"
+                  style={{ minHeight: 36, background: c.done ? 'var(--t-card-bg)' : 'rgba(239,68,68,0.12)', color: c.done ? 'var(--t-text-soft)' : '#ef4444', border: '1px solid var(--t-border)', textDecoration: c.done ? 'line-through' : 'none' }}>
+                  {c.done ? '✓' : '−'} {c.emoji} {fr ? c.fr : c.en} {money(c.amount)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="mt-4 flex items-end gap-2" style={{ height: 88 }}>
           {history.map(h => {
             const v = h.v !== undefined ? num(h.v) : undefined
