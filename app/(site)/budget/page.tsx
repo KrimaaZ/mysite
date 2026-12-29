@@ -72,6 +72,8 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
   const [month, setMonth] = useState(currentMonth)
   const [ops, setOps] = useState<Record<string, string>>({})
   const [balDraft, setBalDraft] = useState<string | null>(null)
+  // Only the current month can be edited; the balances and other months need the 🔓 button.
+  const [unlocked, setUnlocked] = useState(false)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const [loadError, setLoadError] = useState(false)
@@ -103,7 +105,7 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
     return () => { cancelled = true }
   }, [])
 
-  useEffect(() => { setBalDraft(null) }, [month])
+  useEffect(() => { setBalDraft(null); setUnlocked(false) }, [month])
 
   // From the current month on, a month starts with the fixed amounts and the usual salary.
   useEffect(() => {
@@ -242,6 +244,7 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
   const monthName = (k: string, opt: Intl.DateTimeFormatOptions) => new Date(k + '-01T12:00:00').toLocaleDateString(fr ? 'fr-FR' : 'en-US', opt)
   const monthLabel = monthName(month, { month: 'long', year: 'numeric' })
 
+  const canEdit = month === currentMonth || unlocked
   const card: React.CSSProperties = { background: 'var(--t-card-bg)', border: '1px solid var(--t-border)', borderRadius: 16, padding: 16 }
   const input: React.CSSProperties = { background: 'var(--t-input-bg)', color: 'var(--t-text-main)', border: '1px solid var(--t-border)', borderRadius: 12, padding: '10px 12px', fontSize: 16, minHeight: 44, width: '100%', outline: 'none' }
   const label: React.CSSProperties = { fontSize: 12, color: 'var(--t-text-soft)', marginBottom: 4, display: 'block' }
@@ -255,6 +258,11 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
             style={{ background: 'var(--t-item-bg)', color: 'var(--t-text-main)', opacity: month <= START_MONTH ? 0.3 : 1 }} aria-label="prev">‹</button>
           <span className="text-sm font-semibold capitalize text-center" style={{ color: 'var(--t-text-main)', minWidth: 110 }}>{monthLabel}</span>
           <button onClick={() => setMonth(shiftKey(month, 1))} className="w-11 h-11 rounded-xl" style={{ background: 'var(--t-item-bg)', color: 'var(--t-text-main)' }} aria-label="next">›</button>
+          <button onClick={() => setUnlocked(u => !u)} className="w-11 h-11 rounded-xl ml-1" aria-label="unlock"
+            title={unlocked ? (fr ? 'Reverrouiller la modification' : 'Lock editing again') : (fr ? 'Déverrouiller pour modifier' : 'Unlock to edit')}
+            style={{ background: unlocked ? 'rgba(245,158,11,0.18)' : 'var(--t-item-bg)', color: 'var(--t-text-main)', border: unlocked ? '1px solid #f59e0b' : '1px solid transparent' }}>
+            {unlocked ? '🔓' : '🔏'}
+          </button>
           <button onClick={onLock} className="w-11 h-11 rounded-xl ml-1" style={{ background: 'var(--t-item-bg)', color: 'var(--t-text-main)' }} aria-label="lock" title={fr ? 'Verrouiller' : 'Lock'}>🔒</button>
         </div>
       </div>
@@ -273,12 +281,18 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
           <div>
             <span style={label}>{fr ? `Compte actuel (${monthLabel})` : `Current balance (${monthLabel})`}</span>
-            <input inputMode="decimal" value={balDraft ?? balEff ?? ''} placeholder="0" onChange={e => setBalDraft(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && commitBal()} style={input} />
-            <button onClick={commitBal} disabled={balDraft === null && balEff === undefined} className="w-full mt-2 rounded-xl text-sm font-bold"
+            {unlocked ? (
+              <input inputMode="decimal" value={balDraft ?? balEff ?? ''} placeholder="0" onChange={e => setBalDraft(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && commitBal()} style={input} />
+            ) : (
+              <div className="text-xl font-bold" style={{ color: balEff === undefined ? 'var(--t-text-soft)' : num(balEff) >= 0 ? 'var(--t-text-main)' : '#ef4444', minHeight: 44, display: 'flex', alignItems: 'center' }}>
+                {balEff === undefined ? '—' : money(num(balEff))}
+              </div>
+            )}
+            {unlocked && <button onClick={commitBal} disabled={balDraft === null && balEff === undefined} className="w-full mt-2 rounded-xl text-sm font-bold"
               style={{ background: 'var(--t-primary)', color: '#fff', minHeight: 44, opacity: balDraft === null && balEff === undefined ? 0.4 : 1 }}>
               💾 {fr ? 'Sauvegarder la balance' : 'Save balance'}
-            </button>
+            </button>}
             <div className="text-[11px] mt-1" style={{ color: balDirty ? '#f59e0b' : 'var(--t-text-soft)', minHeight: 16 }}>
               {balDirty
                 ? (fr ? '⚠️ Non sauvegardé' : '⚠️ Not saved')
@@ -288,7 +302,13 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
           </div>
           <div>
             <span style={label}>{fr ? 'Fin du mois dernier' : 'End of last month'}</span>
-            <input inputMode="decimal" value={balPrev ?? ''} placeholder="0" onChange={e => setBal(prevKey, e.target.value)} style={input} />
+            {unlocked ? (
+              <input inputMode="decimal" value={balPrev ?? ''} placeholder="0" onChange={e => setBal(prevKey, e.target.value)} style={input} />
+            ) : (
+              <div className="text-xl font-bold" style={{ color: balPrev === undefined ? 'var(--t-text-soft)' : num(balPrev) >= 0 ? 'var(--t-text-main)' : '#ef4444', minHeight: 44, display: 'flex', alignItems: 'center' }}>
+                {balPrev === undefined ? '—' : money(num(balPrev))}
+              </div>
+            )}
           </div>
           <div>
             <span style={label}>{fr ? 'Évolution' : 'Change'}</span>
@@ -301,17 +321,7 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
             <div className="text-xl font-bold" style={{ color: available === null ? 'var(--t-text-soft)' : available >= 0 ? 'var(--t-text-accent)' : '#ef4444', minHeight: 44, display: 'flex', alignItems: 'center' }}>
               {available === null ? '—' : money(available)}
             </div>
-            {available !== null && (
-              <div className="text-[11px]" style={{ color: 'var(--t-text-soft)' }}>
-                {money(num(balEff))} + {money(overdraft)}{variable > 0 ? ` − ${money(variable)} ${fr ? 'dépenses non fixes' : 'non-fixed expenses'}` : ''}
-              </div>
-            )}
-            <div className="flex items-center gap-2 mt-1">
-              <span className="text-[11px] whitespace-nowrap" style={{ color: 'var(--t-text-soft)' }}>{fr ? 'Découvert autorisé' : 'Overdraft limit'} −</span>
-              <input inputMode="decimal" value={data.overdraft ?? ''} placeholder="0"
-                onChange={e => { const v = e.target.value; setData(d => ({ ...d, overdraft: v })) }}
-                style={{ ...input, minHeight: 36, padding: '6px 8px', fontSize: 14, textAlign: 'right' }} />
-            </div>
+            <div className="text-sm font-bold" style={{ color: '#ef4444' }}>−{money(overdraft)}</div>
           </div>
         </div>
         <div className="mt-4 flex items-end gap-2" style={{ height: 88 }}>
@@ -328,6 +338,13 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
         </div>
       </div>
 
+      {!canEdit && (
+        <div className="rounded-xl p-3 text-sm" style={{ background: 'var(--t-item-bg)', color: 'var(--t-text-soft)' }}>
+          🔏 {fr ? `${monthLabel} est verrouillé. Touche 🔏 en haut pour le modifier.` : `${monthLabel} is locked. Tap 🔏 at the top to edit it.`}
+        </div>
+      )}
+
+      <fieldset disabled={!canEdit} className="flex flex-col gap-4" style={{ border: 0, margin: 0, padding: 0, minWidth: 0, opacity: canEdit ? 1 : 0.75 }}>
       {/* Summary */}
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
         <div style={card}>
@@ -420,6 +437,7 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
           })}
         </div>
       </div>
+      </fieldset>
     </div>
   )
 }
