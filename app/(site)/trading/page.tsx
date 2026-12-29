@@ -11,6 +11,23 @@ type Trade = { id: number; date: string; instrument: string; type: string; entry
 const emptyTrade   = { date: new Date().toISOString().split('T')[0], instrument: '', type: 'LONG', entry: '', tp: '', sl: '', riskPct: '', resultPct: '', notes: '' }
 const emptyTvLinks = { tf5m: '', tf1h: '', tf4h: '', tfd: '', tfw: '' }
 const parseTvLinks = (s: string | null) => { try { return { ...emptyTvLinks, ...JSON.parse(s || '{}') } } catch { return { ...emptyTvLinks } } }
+// Notes are stored as JSON { trend, bias, zone, entry } in the existing `notes` column.
+// Older plain-text notes are kept and shown under Trend.
+const emptyNotes = { trend: '', bias: '', zone: '', entry: '' }
+const noteFields = [
+  { key: 'trend', label: 'Trend' },
+  { key: 'bias',  label: 'Daily Bias' },
+  { key: 'zone',  label: 'Zone' },
+  { key: 'entry', label: 'Entry' },
+] as { key: keyof typeof emptyNotes; label: string }[]
+const parseNotes = (s: string | null): typeof emptyNotes => {
+  if (!s) return { ...emptyNotes }
+  try {
+    const o = JSON.parse(s)
+    if (o && typeof o === 'object' && !Array.isArray(o)) return { ...emptyNotes, ...o }
+  } catch { /* plain text */ }
+  return { ...emptyNotes, trend: s }
+}
 
 function TradingPageInner() {
   const router      = useRouter()
@@ -24,6 +41,7 @@ function TradingPageInner() {
   const [tradeModal,  setTradeModal] = useState(false)
   const [tradeForm,   setTradeForm]  = useState(emptyTrade)
   const [tvLinks,     setTvLinks]    = useState({ ...emptyTvLinks })
+  const [notes,       setNotes]      = useState({ ...emptyNotes })
   const [tvOpen,      setTvOpen]     = useState(false)
   const [editTrade,   setEditTrade]  = useState<number | null>(null)
   const [saving,      setSaving]     = useState(false)
@@ -41,8 +59,9 @@ function TradingPageInner() {
     if (tr) {
       setTradeForm({ date: tr.date, instrument: tr.instrument, type: tr.type, entry: String(tr.entry), tp: tr.tp ? String(tr.tp) : '', sl: tr.sl ? String(tr.sl) : '', riskPct: tr.riskPct ? String(tr.riskPct) : '', resultPct: tr.resultPct ? String(tr.resultPct) : '', notes: tr.notes || '' })
       setTvLinks(parseTvLinks(tr.tvLinks))
+      setNotes(parseNotes(tr.notes))
     } else {
-      setTradeForm(emptyTrade); setTvLinks({ ...emptyTvLinks })
+      setTradeForm(emptyTrade); setTvLinks({ ...emptyTvLinks }); setNotes({ ...emptyNotes })
     }
     setTvOpen(false); setEditTrade(tr?.id ?? null); setTradeModal(true)
   }
@@ -56,10 +75,11 @@ function TradingPageInner() {
       ? tradeForm.type === 'LONG' ? Number(((tp-entry)/(entry-sl)).toFixed(2)) : Number(((entry-tp)/(sl-entry)).toFixed(2))
       : null
     const hasLinks = Object.values(tvLinks).some(v => v.trim())
+    const hasNotes = Object.values(notes).some(v => v.trim())
     await fetch(editTrade ? `/api/trading/${editTrade}` : '/api/trading', {
       method: editTrade ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...tradeForm, rr: rrVal, tvLinks: hasLinks ? JSON.stringify(tvLinks) : null, status: tradeForm.resultPct ? 'CLOSED' : 'OPEN' }),
+      body: JSON.stringify({ ...tradeForm, notes: hasNotes ? JSON.stringify(notes) : null, rr: rrVal, tvLinks: hasLinks ? JSON.stringify(tvLinks) : null, status: tradeForm.resultPct ? 'CLOSED' : 'OPEN' }),
     })
     await loadTrades(); setTradeModal(false); setSaving(false)
   }
@@ -199,7 +219,19 @@ function TradingPageInner() {
                         {tr.resultPct != null && <span className="text-xs font-bold px-2.5 py-1 rounded-full" style={{ backgroundColor: tr.resultPct >= 0 ? 'var(--c-green-bg)' : 'var(--c-red-bg)', color: tr.resultPct >= 0 ? '#2d6a4f' : '#c0303e' }}>{tr.resultPct >= 0 ? '+' : ''}{tr.resultPct}%</span>}
                       </div>
                     )}
-                    {tr.notes && <p className="text-xs mb-2 italic" style={{ color: 'var(--t-text-soft)' }}>{tr.notes}</p>}
+                    {tr.notes && (() => {
+                      const n = parseNotes(tr.notes)
+                      const filled = noteFields.filter(f => n[f.key].trim())
+                      return filled.length > 0 && (
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-1 mb-2">
+                          {filled.map(f => (
+                            <p key={f.key} className="text-xs" style={{ color: 'var(--t-text-soft)' }}>
+                              <span className="font-semibold" style={{ color: 'var(--t-text-muted)' }}>{f.label}:</span> <span className="italic">{n[f.key]}</span>
+                            </p>
+                          ))}
+                        </div>
+                      )
+                    })()}
                     {hasTv && (
                       <div className="flex flex-wrap gap-1.5 mt-1">
                         <span className="text-xs font-semibold" style={{ color: 'var(--t-text-soft)' }}>📺</span>
@@ -294,9 +326,15 @@ function TradingPageInner() {
               </div>
               <div>
                 <label className="block text-xs font-medium mb-1" style={{ color: 'var(--t-text-muted)' }}>{t.notes}</label>
-                <textarea value={tradeForm.notes} onChange={e => setTradeForm(f => ({ ...f, notes: e.target.value }))}
-                  rows={2} placeholder="Setup, confluence, context…"
-                  className="w-full px-3 py-2.5 rounded-xl border text-sm outline-none resize-none" style={{ borderColor: 'var(--t-border-soft)' }} />
+                <div className="grid grid-cols-2 gap-2">
+                  {noteFields.map(({ key, label }) => (
+                    <div key={key}>
+                      <label className="block text-xs font-medium mb-1" style={{ color: 'var(--t-text-soft)' }}>{label}</label>
+                      <input value={notes[key]} onChange={e => setNotes(n => ({ ...n, [key]: e.target.value }))}
+                        className="w-full px-3 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: 'var(--t-border-soft)' }} />
+                    </div>
+                  ))}
+                </div>
               </div>
               <div>
                 <button onClick={() => setTvOpen(o => !o)}
