@@ -68,6 +68,16 @@ model Trade {
   rr         Float?
   tvLinks    String?
   createdAt  DateTime @default(now())
+  screenshots TradeScreenshot[]
+}
+
+model TradeScreenshot {
+  id        Int    @id @default(autoincrement())
+  tradeId   Int
+  timeframe String
+  imageData String @db.Text
+  trade     Trade  @relation(fields: [tradeId], references: [id], onDelete: Cascade)
+  @@unique([tradeId, timeframe])
 }
 
 model BacktestStrategy {

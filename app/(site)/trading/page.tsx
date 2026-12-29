@@ -9,7 +9,31 @@ import CoursesTab from '@/components/CoursesTab'
 type Trade = { id: number; date: string; instrument: string; type: string; entry: number; exit: number | null; size: number; pnl: number | null; notes: string | null; status: string; tp: number | null; sl: number | null; riskPct: number | null; resultPct: number | null; rr: number | null; tvLinks: string | null }
 
 const emptyTrade   = { date: new Date().toISOString().split('T')[0], instrument: '', type: 'LONG', entry: '', tp: '', sl: '', riskPct: '', resultPct: '', notes: '' }
-const emptyTvLinks = { tf5m: '', tf1h: '', tf4h: '', tfd: '', tfw: '' }
+const emptyTvLinks = { tf3m: '', tf5m: '', tf1h: '', tf4h: '', tfd: '', tfw: '', tfm: '' }
+type TfKey = keyof typeof emptyTvLinks
+// Pasted screenshots are shrunk before saving (max 1600 px wide, JPEG) so they stay light in the database.
+const compressImage = (dataUrl: string): Promise<string> => new Promise(resolve => {
+  const img = new Image()
+  img.onload = () => {
+    const scale  = Math.min(1, 1600 / img.width)
+    const canvas = document.createElement('canvas')
+    canvas.width  = Math.round(img.width * scale)
+    canvas.height = Math.round(img.height * scale)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return resolve(dataUrl)
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    resolve(canvas.toDataURL('image/jpeg', 0.85))
+  }
+  img.onerror = () => resolve(dataUrl)
+  img.src = dataUrl
+})
+const blobToDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
+  const reader = new FileReader()
+  reader.onload = () => resolve(reader.result as string)
+  reader.onerror = reject
+  reader.readAsDataURL(blob)
+})
 const parseTvLinks = (s: string | null) => { try { return { ...emptyTvLinks, ...JSON.parse(s || '{}') } } catch { return { ...emptyTvLinks } } }
 // Notes are stored as JSON { trend, bias, zone, entry } in the existing `notes` column.
 // Older plain-text notes are kept and shown under Trend.
@@ -45,11 +69,61 @@ function TradingPageInner() {
   const [tvOpen,      setTvOpen]     = useState(false)
   const [editTrade,   setEditTrade]  = useState<number | null>(null)
   const [saving,      setSaving]     = useState(false)
+  const [shots,       setShots]      = useState<Partial<Record<TfKey, string>>>({})  // screenshots in the open trade window
+  const [shotsDirty,  setShotsDirty] = useState<TfKey[]>([])                         // timeframes changed since opening
+  const [scTf,        setScTf]       = useState<TfKey | null>(null)                  // timeframe whose paste popup is open
+  const [scError,     setScError]    = useState('')
+  const [shotIndex,   setShotIndex]  = useState<Record<number, string[]>>({})        // tradeId -> timeframes with a screenshot
+  const [viewer,      setViewer]     = useState<{ title: string; src: string | null } | null>(null)
   const { t } = useLang()
 
   const switchTab = (tb: 'guide' | 'log') => { setTab(tb); router.replace(`?tab=${tb}`, { scroll: false }) }
-  const loadTrades = () => fetch('/api/trading').then(r => r.json()).then(setTrades)
+  const loadShotIndex = () => fetch('/api/trade-screenshots').then(r => r.ok ? r.json() : [])
+    .then((rows: { tradeId: number; timeframe: string }[]) => {
+      const m: Record<number, string[]> = {}
+      rows.forEach(r => { (m[r.tradeId] ||= []).push(r.timeframe) })
+      setShotIndex(m)
+    }).catch(() => {})
+  const loadTrades = () => Promise.all([fetch('/api/trading').then(r => r.json()).then(setTrades), loadShotIndex()])
   useEffect(() => { loadTrades() }, [])
+
+  const setShot = async (tf: TfKey, dataUrl: string | null) => {
+    const value = dataUrl ? await compressImage(dataUrl) : null
+    setShots(s => { const n = { ...s }; if (value) n[tf] = value; else delete n[tf]; return n })
+    setShotsDirty(d => d.includes(tf) ? d : [...d, tf])
+    setScError('')
+  }
+  const pasteFromClipboard = async (tf: TfKey) => {
+    try {
+      const items = await navigator.clipboard.read()
+      for (const item of items) {
+        const type = item.types.find(ty => ty.startsWith('image/'))
+        if (type) { await setShot(tf, await blobToDataUrl(await item.getType(type))); return }
+      }
+      setScError('No image in the clipboard. Copy a chart screenshot first.')
+    } catch {
+      setScError('Your browser blocked the paste button. Press Ctrl+V / Cmd+V, or choose an image.')
+    }
+  }
+  // Ctrl+V / Cmd+V anywhere while the paste popup is open
+  useEffect(() => {
+    if (!scTf) return
+    const handler = (e: ClipboardEvent) => {
+      const file = Array.from(e.clipboardData?.items || []).find(i => i.type.startsWith('image/'))?.getAsFile()
+      if (!file) return
+      e.preventDefault()
+      blobToDataUrl(file).then(d => setShot(scTf, d))
+    }
+    window.addEventListener('paste', handler)
+    return () => window.removeEventListener('paste', handler)
+  }, [scTf])
+
+  const openViewer = async (tradeId: number, tf: string, label: string) => {
+    setViewer({ title: label, src: null })
+    const r = await fetch(`/api/trade-screenshots?tradeId=${tradeId}&timeframe=${tf}`)
+    const data = r.ok ? await r.json() : null
+    setViewer(v => v && { ...v, src: data?.imageData || '' })
+  }
 
   const closedTrades = trades.filter(tr => tr.resultPct != null || tr.status === 'CLOSED')
   const totalPnl     = closedTrades.reduce((s, tr) => s + (tr.resultPct ?? tr.pnl ?? 0), 0)
@@ -62,6 +136,12 @@ function TradingPageInner() {
       setNotes(parseNotes(tr.notes))
     } else {
       setTradeForm(emptyTrade); setTvLinks({ ...emptyTvLinks }); setNotes({ ...emptyNotes })
+    }
+    setShots({}); setShotsDirty([]); setScTf(null); setScError('')
+    if (tr && shotIndex[tr.id]?.length) {
+      fetch(`/api/trade-screenshots?tradeId=${tr.id}`).then(r => r.ok ? r.json() : [])
+        .then((rows: { timeframe: TfKey; imageData: string }[]) =>
+          setShots(s => { const n = { ...s }; rows.forEach(r => { if (!(r.timeframe in n)) n[r.timeframe] = r.imageData }); return n }))
     }
     setTvOpen(false); setEditTrade(tr?.id ?? null); setTradeModal(true)
   }
@@ -76,11 +156,19 @@ function TradingPageInner() {
       : null
     const hasLinks = Object.values(tvLinks).some(v => v.trim())
     const hasNotes = Object.values(notes).some(v => v.trim())
-    await fetch(editTrade ? `/api/trading/${editTrade}` : '/api/trading', {
+    const res = await fetch(editTrade ? `/api/trading/${editTrade}` : '/api/trading', {
       method: editTrade ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...tradeForm, notes: hasNotes ? JSON.stringify(notes) : null, rr: rrVal, tvLinks: hasLinks ? JSON.stringify(tvLinks) : null, status: tradeForm.resultPct ? 'CLOSED' : 'OPEN' }),
     })
+    const savedId = editTrade ?? (res.ok ? (await res.json()).id : null)
+    if (savedId) {
+      await Promise.all(shotsDirty.map(tf => fetch('/api/trade-screenshots', {
+        method: shots[tf] ? 'POST' : 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(shots[tf] ? { tradeId: savedId, timeframe: tf, imageData: shots[tf] } : { tradeId: savedId, timeframe: tf }),
+      })))
+    }
     await loadTrades(); setTradeModal(false); setSaving(false)
   }
 
@@ -96,10 +184,11 @@ function TradingPageInner() {
     await loadTrades(); setClearing(false)
   }
 
-  const tfLabels: { key: keyof typeof emptyTvLinks; label: string }[] = [
-    { key: 'tf5m', label: '5m' }, { key: 'tf1h', label: '1H' },
-    { key: 'tf4h', label: '4H' }, { key: 'tfd',  label: 'D'  },
-    { key: 'tfw',  label: 'W'  },
+  const tfLabels: { key: TfKey; label: string }[] = [
+    { key: 'tf3m', label: '3m' }, { key: 'tf5m', label: '5m' },
+    { key: 'tf1h', label: '1H' }, { key: 'tf4h', label: '4H' },
+    { key: 'tfd',  label: 'D'  }, { key: 'tfw',  label: 'W'  },
+    { key: 'tfm',  label: 'M'  },
   ]
 
   return (
@@ -186,7 +275,8 @@ function TradingPageInner() {
               {trades.map((tr, idx) => {
                 const tradeNum = trades.length - idx
                 const tvParsed = parseTvLinks(tr.tvLinks)
-                const hasTv    = Object.values(tvParsed).some((v: unknown) => (v as string).trim())
+                const tfShots  = shotIndex[tr.id] || []
+                const hasTv    = Object.values(tvParsed).some((v: unknown) => (v as string).trim()) || tfShots.length > 0
                 return (
                   <div key={tr.id} className="rounded-2xl border-2 p-4 shadow-sm" style={{ backgroundColor: 'var(--t-card-bg)', borderColor: 'var(--t-border-soft)' }}>
                     <div className="flex items-start justify-between gap-2 flex-wrap mb-3">
@@ -235,13 +325,20 @@ function TradingPageInner() {
                     {hasTv && (
                       <div className="flex flex-wrap gap-1.5 mt-1">
                         <span className="text-xs font-semibold" style={{ color: 'var(--t-text-soft)' }}>📺</span>
-                        {tfLabels.map(({ key, label }) =>
-                          tvParsed[key] ? (
-                            <a key={key} href={tvParsed[key]} target="_blank" rel="noopener noreferrer"
-                              className="text-xs font-bold px-2.5 py-1 rounded-full transition-all active:scale-95"
-                              style={{ backgroundColor: '#1e609122', color: '#1e6091', border: '1px solid #1e609144' }}>{label}</a>
-                          ) : null
-                        )}
+                        {tfLabels.map(({ key, label }) => (
+                          <span key={key} className="contents">
+                            {tvParsed[key] && (
+                              <a href={tvParsed[key]} target="_blank" rel="noopener noreferrer"
+                                className="text-xs font-bold px-2.5 py-1 rounded-full transition-all active:scale-95"
+                                style={{ backgroundColor: '#1e609122', color: '#1e6091', border: '1px solid #1e609144' }}>{label}</a>
+                            )}
+                            {tfShots.includes(key) && (
+                              <button onClick={() => openViewer(tr.id, key, `${tr.instrument} · ${label}`)}
+                                className="text-xs font-bold px-2.5 py-1 rounded-full transition-all active:scale-95"
+                                style={{ backgroundColor: '#22c55e1f', color: '#15803d', border: '1px solid #22c55e55' }}>📷 {label}</button>
+                            )}
+                          </span>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -345,9 +442,16 @@ function TradingPageInner() {
                 </button>
                 {tvOpen && (
                   <div className="mt-2 space-y-2">
+                    <p className="text-xs" style={{ color: 'var(--t-text-soft)' }}>Tap a timeframe to paste a screenshot · 📷 = screenshot saved</p>
                     {tfLabels.map(({ key, label }) => (
                       <div key={key} className="flex items-center gap-2">
-                        <span className="text-xs font-bold w-8 shrink-0 text-center px-1.5 py-1 rounded-lg" style={{ backgroundColor: '#1e609122', color: '#1e6091' }}>{label}</span>
+                        <button type="button" onClick={() => { setScError(''); setScTf(key) }} title={`Screenshot ${label}`}
+                          className="text-xs font-bold w-12 shrink-0 text-center px-1.5 py-1 rounded-lg transition-all active:scale-95"
+                          style={shots[key]
+                            ? { backgroundColor: '#22c55e', color: '#fff' }
+                            : { backgroundColor: '#1e609122', color: '#1e6091' }}>
+                          {shots[key] ? `📷 ${label}` : label}
+                        </button>
                         <input value={tvLinks[key]} onChange={e => setTvLinks(l => ({ ...l, [key]: e.target.value }))}
                           placeholder="https://www.tradingview.com/chart/..."
                           className="flex-1 px-3 py-2 rounded-xl border text-xs outline-none" style={{ borderColor: 'var(--t-border-soft)' }} />
@@ -371,6 +475,81 @@ function TradingPageInner() {
           </Modal>
         )
       })()}
+
+      {/* Screenshot paste popup (one timeframe of the open trade) */}
+      {tradeModal && scTf && (() => {
+        const label = tfLabels.find(f => f.key === scTf)?.label ?? ''
+        const img   = shots[scTf]
+        return (
+          <div className="fixed inset-0 z-[200] flex items-center justify-center px-4"
+            style={{ backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(8px)' }}
+            onClick={() => setScTf(null)}>
+            <div className="w-full max-w-lg rounded-3xl p-5 shadow-2xl" onClick={e => e.stopPropagation()}
+              style={{ backgroundColor: 'var(--t-card-bg)', border: '1px solid var(--t-border-soft)' }}>
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <p className="font-bold text-base" style={{ color: 'var(--t-text-main)' }}>📺 {label} · Screenshot</p>
+                  <p className="text-xs mt-0.5" style={{ color: 'var(--t-text-soft)' }}>Press Ctrl+V / Cmd+V to paste, or use the buttons</p>
+                </div>
+                <button onClick={() => setScTf(null)} className="w-8 h-8 rounded-xl flex items-center justify-center text-lg"
+                  style={{ backgroundColor: 'var(--t-item-bg)', color: 'var(--t-text-muted)' }}>✕</button>
+              </div>
+              <div className="rounded-2xl border-2 border-dashed flex items-center justify-center overflow-hidden"
+                style={{ minHeight: 220, borderColor: img ? '#22c55e' : 'var(--t-border-soft)', backgroundColor: 'var(--t-item-bg)' }}>
+                {img ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={img} alt={`${label} screenshot`} className="max-w-full max-h-72 object-contain rounded-xl" />
+                ) : (
+                  <div className="text-center px-6 py-8">
+                    <p className="text-3xl mb-2">📋</p>
+                    <p className="text-sm font-semibold" style={{ color: 'var(--t-text-main)' }}>Paste your screenshot here</p>
+                    <p className="text-xs mt-1" style={{ color: 'var(--t-text-soft)' }}>Copy a chart on TradingView, then paste</p>
+                  </div>
+                )}
+              </div>
+              {scError && <p className="text-xs mt-2" style={{ color: '#c0303e' }}>{scError}</p>}
+              <div className="flex flex-wrap items-center gap-2 mt-4">
+                <button onClick={() => pasteFromClipboard(scTf)} className="px-3 py-2 rounded-xl text-xs font-semibold"
+                  style={{ backgroundColor: 'var(--t-item-bg)', color: 'var(--t-text-main)' }}>📋 Paste</button>
+                <label className="px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                  style={{ backgroundColor: 'var(--t-item-bg)', color: 'var(--t-text-main)' }}>
+                  🖼 Choose image
+                  <input type="file" accept="image/*" className="hidden"
+                    onChange={async e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) setShot(scTf, await blobToDataUrl(f)) }} />
+                </label>
+                {img && (
+                  <button onClick={() => setShot(scTf, null)} className="px-3 py-2 rounded-xl text-xs font-semibold"
+                    style={{ backgroundColor: 'var(--c-red-bg)', color: 'var(--c-red-text)' }}>🗑 Remove</button>
+                )}
+                <div className="flex-1" />
+                <button onClick={() => setScTf(null)} className="px-4 py-2 rounded-xl text-xs font-bold"
+                  style={{ backgroundColor: '#22c55e', color: '#fff' }}>Done</button>
+              </div>
+              <p className="text-xs mt-3" style={{ color: 'var(--t-text-soft)' }}>The screenshot is saved with the trade when you press Save.</p>
+            </div>
+          </div>
+        )
+      })()}
+
+      {/* Screenshot viewer (from a trade card) */}
+      {viewer && (
+        <div className="fixed inset-0 z-[210] flex flex-col items-center justify-center p-4"
+          style={{ backgroundColor: 'rgba(0,0,0,0.85)' }} onClick={() => setViewer(null)}>
+          <div className="w-full max-w-5xl flex items-center justify-between mb-3">
+            <p className="text-sm font-bold text-white">📷 {viewer.title}</p>
+            <button onClick={() => setViewer(null)} className="w-8 h-8 rounded-xl flex items-center justify-center text-lg text-white"
+              style={{ backgroundColor: 'rgba(255,255,255,0.15)' }}>✕</button>
+          </div>
+          {viewer.src === null ? (
+            <p className="text-sm text-white/70">Loading…</p>
+          ) : viewer.src ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={viewer.src} alt={viewer.title} className="max-w-full max-h-[80vh] object-contain rounded-xl" onClick={e => e.stopPropagation()} />
+          ) : (
+            <p className="text-sm text-white/70">Screenshot not found.</p>
+          )}
+        </div>
+      )}
     </div>
   )
 }
