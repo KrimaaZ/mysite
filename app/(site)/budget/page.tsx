@@ -48,6 +48,7 @@ const DEFAULT: Data = {
 
 const STORAGE_KEY = 'budget_v2'
 const START_MONTH = '2027-01' // the tracker starts in January 2027; earlier months are dropped
+const round2 = (n: number) => String(Math.round(n * 100) / 100)
 const num = (s?: string) => { const n = parseFloat((s ?? '').replace(',', '.')); return isNaN(n) ? 0 : n }
 const money = (n: number) => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 })
 const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
@@ -189,23 +190,16 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
       return { ...d, fixed }
     })
 
-  const setBal = (key: string, v: string) =>
-    setData(d => {
-      const balances = { ...d.balances }
-      const balanceDates = { ...d.balanceDates }
-      if (v.trim() === '') delete balances[key]; else balances[key] = v
-      delete balanceDates[key]
-      return { ...d, balances, balanceDates }
-    })
-
   const commitBal = () => {
-    const v = balDraft ?? balNow ?? balAuto
+    const v = balDraft ?? balEff
     if (v === undefined) return
     setData(d => {
       const balances = { ...d.balances }
       const balanceDates = { ...d.balanceDates }
       if (v.trim() === '') { delete balances[month]; delete balanceDates[month] }
-      else { balances[month] = v; balanceDates[month] = new Date().toISOString() }
+      // What you type is what the account shows now; the expenses already typed in this month are added
+      // back, since the account balance shown always takes them off.
+      else { balances[month] = round2(num(v) + variableOf(month)); balanceDates[month] = new Date().toISOString() }
       return { ...d, balances, balanceDates }
     })
     setBalDraft(null)
@@ -226,20 +220,23 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
   }
 
   const prevKey = shiftKey(month, -1)
+  // Saved balances hold the account with the month's fixed charges taken off; the account shown also
+  // takes off the non-fixed expenses typed in for that month (a 32.50 water bill: -6700 → -6732.50).
+  const shownOf = (k: string) => data.balances[k] !== undefined ? round2(num(data.balances[k]) - variableOf(k)) : undefined
   const balNow = data.balances[month]
-  const balPrev = data.balances[prevKey]
-  // Month not saved yet: last month's balance − its non-fixed expenses + salary − this month's fixed charges.
+  const balPrev = shownOf(prevKey)
+  // Month not saved yet: what last month ended on + salary − this month's fixed charges − its expenses.
   const balAuto = balNow === undefined && balPrev !== undefined && mdata
-    ? String(Math.round((num(balPrev) - variableOf(prevKey) + income - fixedOf(month)) * 100) / 100) : undefined
-  const balEff = balNow ?? balAuto
+    ? round2(num(balPrev) + income - fixedOf(month) - variableOf(month)) : undefined
+  const balEff = balNow !== undefined ? shownOf(month) : balAuto
   const balDirty = balDraft !== null && balDraft !== (balEff ?? '')
   const diff = balEff !== undefined && balPrev !== undefined ? num(balEff) - num(balPrev) : null
   const diffPct = diff !== null && num(balPrev) ? (diff / Math.abs(num(balPrev))) * 100 : null
   const overdraft = num(data.overdraft)
   // What can still be spent until next month: balance + overdraft − this month's non-fixed expenses.
-  const variable = variableOf(month)
-  const available = balEff !== undefined ? num(balEff) + overdraft - variable : null
-  const history = Array.from({ length: 6 }, (_, i) => shiftKey(month, i - 5)).filter(k => k >= START_MONTH).map(k => ({ k, v: k === month ? balEff : data.balances[k] }))
+  // How far the account can still go: down to -overdraft.
+  const available = balEff !== undefined ? num(balEff) + overdraft : null
+  const history = Array.from({ length: 6 }, (_, i) => shiftKey(month, i - 5)).filter(k => k >= START_MONTH).map(k => ({ k, v: k === month ? balEff : shownOf(k) }))
   const histMax = Math.max(1, ...history.map(h => Math.abs(num(h.v))))
   const monthName = (k: string, opt: Intl.DateTimeFormatOptions) => new Date(k + '-01T12:00:00').toLocaleDateString(fr ? 'fr-FR' : 'en-US', opt)
   const monthLabel = monthName(month, { month: 'long', year: 'numeric' })
@@ -296,19 +293,15 @@ function BudgetContent({ onLock }: { onLock: () => void }) {
             <div className="text-[11px] mt-1" style={{ color: balDirty ? '#f59e0b' : 'var(--t-text-soft)', minHeight: 16 }}>
               {balDirty
                 ? (fr ? '⚠️ Non sauvegardé' : '⚠️ Not saved')
-                : balAuto !== undefined ? (fr ? '🧮 Calculé : mois dernier − dépenses non fixes + salaire − charges fixes' : '🧮 Calculated: last month − non-fixed expenses + salary − fixed charges')
+                : balAuto !== undefined ? (fr ? '🧮 Calculé : fin du mois dernier + salaire − charges fixes − dépenses' : '🧮 Calculated: end of last month + salary − fixed charges − expenses')
                 : data.balanceDates[month] ? `✓ ${fr ? 'Sauvegardé le' : 'Saved on'} ${dateLabel(data.balanceDates[month])}` : ''}
             </div>
           </div>
           <div>
             <span style={label}>{fr ? 'Fin du mois dernier' : 'End of last month'}</span>
-            {unlocked ? (
-              <input inputMode="decimal" value={balPrev ?? ''} placeholder="0" onChange={e => setBal(prevKey, e.target.value)} style={input} />
-            ) : (
-              <div className="text-xl font-bold" style={{ color: balPrev === undefined ? 'var(--t-text-soft)' : num(balPrev) >= 0 ? 'var(--t-text-main)' : '#ef4444', minHeight: 44, display: 'flex', alignItems: 'center' }}>
-                {balPrev === undefined ? '—' : money(num(balPrev))}
-              </div>
-            )}
+            <div className="text-xl font-bold" style={{ color: balPrev === undefined ? 'var(--t-text-soft)' : num(balPrev) >= 0 ? 'var(--t-text-main)' : '#ef4444', minHeight: 44, display: 'flex', alignItems: 'center' }}>
+              {balPrev === undefined ? '—' : money(num(balPrev))}
+            </div>
           </div>
           <div>
             <span style={label}>{fr ? 'Évolution' : 'Change'}</span>
